@@ -161,6 +161,12 @@ end
 
 ### Core Routing Functions ###
 
+"""
+    route(methods::Vector{String}, path::Union{String,HOFRouter}, func::Function)
+
+Register `func` to handle every HTTP method in `methods` at `path`. Equivalent
+to applying `@route` to the same arguments.
+"""
 function route(methods::Vector{String}, path::Union{String,HOFRouter}, func::Function)
     for method in methods
         Oxygen.Core.register(CONTEXT[], method, path, func)

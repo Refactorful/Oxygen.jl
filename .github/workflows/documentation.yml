@@ -7,6 +7,12 @@ on:
     tags: '*'
   pull_request:
 
+# Serialize documentation builds so that two deployments (e.g. a tag push and a
+# master push) can never race each other when pushing to the gh-pages branch.
+concurrency:
+  group: documentation
+  cancel-in-progress: false
+
 jobs:
   build:
     permissions: write-all

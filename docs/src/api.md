@@ -18,12 +18,12 @@ serveparallel
 @delete(path, func)
 @route(methods, path, func)
 
-get(path, func)
-post(path, func)
-put(path, func)
-patch(path, func)
-delete(path, func)
-route(methods, path, func)
+get(func::Function, path::String)
+post(func::Function, path::String)
+put(func::Function, path::String)
+patch(func::Function, path::String)
+delete(func::Function, path::String)
+route(methods::Vector{String}, path::String, func::Function)
 ```
 
 ## Mounting Files

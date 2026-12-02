@@ -1,13 +1,29 @@
 # Some deprecated stuff
 
+"""
+    enabledocs()
+
+Deprecated. Documentation endpoints are enabled by default; use the `docs`
+keyword argument to `serve` instead.
+"""
 function enabledocs()
     @warn "This function is deprecated in favour of keyword argument `docs` in serve"
 end
 
+"""
+    disabledocs()
+
+Deprecated. Use the `docs` keyword argument to `serve` instead.
+"""
 function disabledocs()
     throw("This function is deprecated in favour of keyword argument `docs` in serve")
 end
 
+"""
+    isdocsenabled()
+
+Deprecated. Returns `true`; use the `docs` keyword argument to `serve` instead.
+"""
 function isdocsenabled()
     @warn "This function is deprecated in favour of keyword argument `docs` in serve"
     return true # as set in serve
