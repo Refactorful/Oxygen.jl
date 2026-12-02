@@ -63,7 +63,7 @@ function server_welcome(;
 
     printstyled(stderr, oxygen_title, color=:blue, bold=true)
     server_url = join_url_path(external_url, prefix)
-    @info "📦 Version 1.11.0 (2026-08-28)"
+    @info "📦 Version 1.12.0 (2026-12-01)"
     
     if !isnothing(prefix)
         @info "🏷️  Global path prefix: $prefix"

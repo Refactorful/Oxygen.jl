@@ -55,8 +55,7 @@ export  @oxidize, @oxidise, @get, @post, @put, @patch, @delete, @route,
         enabledocs, disabledocs, isdocsenabled, 
         # MCP
         @tool, tool, @prompt, prompt, @resource, resource, resource_folder,
-        mcp_stream, emit, progress, result, check_cancelled,
-        notify_change,
+        mcp_stream, emit, progress, result, check_cancelled, notify_change,
         # Streaming
         sse_stream, SSEEvent,
         # Tasks & Cron
