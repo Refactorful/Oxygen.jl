@@ -364,6 +364,57 @@ end
 
 JSON values are coerced into the declared types before the handler runs. Nested objects are used to build custom structs, arrays are converted element-wise, and nullable unions (`Union{T, Nothing}`) accept `null`.
 
+## Parameter Constraints
+
+A parameter entry may be structured metadata instead of a plain description.
+`constraints` adds JSON Schema keywords to the generated schema and enforces
+them before the handler runs:
+
+```julia
+@tool "Create a user" Dict(
+    :age => (
+        description = "Age in years",
+        constraints = (minimum = 0, maximum = 150),
+    ),
+    :name => (
+        description = "Lowercase display name",
+        constraints = (minLength = 2, maxLength = 50, pattern = raw"^[a-z]+$"),
+    ),
+) function create_user(age::Int, name::String)
+    return "created $name"
+end
+```
+
+Supported constraints are `minimum`, `maximum`, `exclusiveMinimum`,
+`exclusiveMaximum`, and `multipleOf` for numbers; `minLength`, `maxLength`, and
+`pattern` for strings; and `minItems`, `maxItems`, and `uniqueItems` for arrays.
+A constraint that cannot apply to the reflected Julia type is rejected at
+registration. Failures at call time are reported as JSON-RPC invalid-params
+errors (`-32602`), not as tool execution errors.
+
+The global `validate` hook also runs for MCP arguments, so a custom type can
+reuse the same validator it uses for HTTP extractors:
+
+```julia
+validate(p::Person) = p.age >= 0
+```
+
+## Customizing the Tool Schema
+
+Use `mergetoolschema` to merge a JSON Schema fragment into an already registered
+tool. Objects merge recursively and arrays are replaced by the overlay:
+
+```julia
+mergetoolschema("search_users", Dict(
+    "properties" => Dict(
+        "q" => Dict("description" => "Search query", "examples" => ["julia"]),
+    ),
+))
+```
+
+The overlay changes the advertised schema only. It does not add coercion or
+runtime validation; use the `constraints` metadata above for that.
+
 ## Injecting Context & Requests
 
 Just like route handlers, tool functions can receive the application context and the underlying HTTP request as keyword arguments. Tool functions can also declare `; stream` to receive a streaming handle (see [Streaming Progress](#streaming-progress)). All injected arguments are excluded from the generated schema.

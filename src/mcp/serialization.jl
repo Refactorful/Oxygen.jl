@@ -12,7 +12,9 @@ using ...AutoDoc
 using ...Reflection
 using ...AppContext: ServerContext
 using ...Util: response_bytes
-using ...Types: MCPParam, MCPTool, MCPCallable, isrequired
+using ...Validation: validate_instance
+using ...Types: MCPParam, MCPParamSpec, MCPTool, MCPCallable, isrequired,
+    check_constraints, constraint_dict, validate_constraint_types
 using ..Errors: MCPRequestError, MCP_INVALID_PARAMS, MCP_INTERNAL_ERROR,
     MCP_RESOURCE_NOT_FOUND, error_body, toolerror_result
 using ..Specs: LATEST_LEGACY_SPEC, emits_structured_content, result_envelope, with_cache_hints

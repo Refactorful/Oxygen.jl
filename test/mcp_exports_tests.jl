@@ -7,7 +7,7 @@ using Oxygen
     for name in (
         Symbol("@tool"), :tool,
         Symbol("@prompt"), :prompt,
-        Symbol("@resource"), :resource, :resource_folder,
+        Symbol("@resource"), :resource, :resource_folder, :mergetoolschema,
         :mcp_stream, :emit, :progress, :result, :check_cancelled,
         :notify_change,
     )

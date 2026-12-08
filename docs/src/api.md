@@ -45,6 +45,11 @@ setschema
 getschema
 ```
 
+## MCP
+```@docs
+mergetoolschema
+```
+
 ## Helper functions 
 ```@docs 
 queryparams

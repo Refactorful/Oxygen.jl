@@ -60,6 +60,15 @@ end
     return value + 1
 end
 
+# Route-level constraints are carried into the tool schema and enforced at call.
+@post api("/constrain", mcp = (
+    description = "Constrained route",
+    parameters = Dict(
+        :value => (description = "a positive value", constraints = (minimum = 1,))),
+)) function route_constrained(req::HTTP.Request, value::Int)
+    return value
+end
+
 # An anonymous do-block handler gets an endpoint-derived tool name.
 post(api("/anon", mcp = (description = "Anonymous handler",))) do req::HTTP.Request, value::Int
     return value * 3
@@ -176,7 +185,8 @@ serve(port=PORT, host=HOST, async=true, show_banner=false, show_errors=false, ac
     ))
     @test config.enabled == true
     @test config.description == "Group"
-    @test config.parameters == Dict(:id => "ID", :value => "value")
+    @test config.parameters[:id].description == "ID"
+    @test config.parameters[:value].description == "value"
     @test config.names == Dict(:value => "val")
     @test config.toolname == "explicit"
 
@@ -188,16 +198,17 @@ serve(port=PORT, host=HOST, async=true, show_banner=false, show_errors=false, ac
     # `parameters` accepts a Dict, a NamedTuple, a single Pair, or a vector of Pairs
     as_named = MCP.normalize_mcp_config((description = "Group",
         parameters = (id = "ID", value = "value"), names = Dict(:value => "val")))
-    @test as_named.parameters == Dict(:id => "ID", :value => "value")
+    @test as_named.parameters[:id].description == "ID"
+    @test as_named.parameters[:value].description == "value"
     @test as_named.names == Dict(:value => "val")
 
     as_pairs = MCP.normalize_mcp_config((description = "Group", parameters = [:id => "ID"]))
-    @test as_pairs.parameters == Dict(:id => "ID")
+    @test as_pairs.parameters[:id].description == "ID"
 
     # a single Pair is the one-parameter shorthand (for `names` too)
     as_pair = MCP.normalize_mcp_config((description = "Group",
         parameters = :id => "ID", names = :id => "new_id"))
-    @test as_pair.parameters == Dict(:id => "ID")
+    @test as_pair.parameters[:id].description == "ID"
     @test as_pair.names == Dict(:id => "new_id")
 
     # `parse_mcp_parameters` is the shared parser used by `@tool` too
@@ -205,7 +216,12 @@ serve(port=PORT, host=HOST, async=true, show_banner=false, show_errors=false, ac
     @test descriptions == Dict(:a => "first", :b => "second")
     @test MCP.parse_mcp_parameters(:a => "first") == Dict(:a => "first")
 
-    # parameter keys must be Symbols and cannot carry a per-parameter override
+    # structured entries carry constraints; the description-only helper strips them
+    specs = MCP.parse_mcp_parameter_specs((age = (description = "Age", constraints = (minimum = 0,)),))
+    @test specs[:age].description == "Age"
+    @test MCP.constraint_dict(specs[:age].constraints) == Dict("minimum" => 0)
+
+    # parameter keys must be Symbols and cannot carry a wire-name override
     @test_throws ArgumentError MCP.parse_mcp_parameters(Dict("a" => "first"))
     @test_throws ArgumentError MCP.parse_mcp_parameters((a = (description = "x", name = "y"),))
 
@@ -215,7 +231,17 @@ serve(port=PORT, host=HOST, async=true, show_banner=false, show_errors=false, ac
     resolved = MCP.resolve_mcp_config(outer, route)
     @test resolved.description == "Route"
     @test resolved.group == "Group"
-    @test resolved.parameters[:id] == "Override"
+    @test resolved.parameters[:id].description == "Override"
+
+    # constraint vectors merge by keyword, with route values winning
+    with_constraints = MCP.normalize_mcp_config((; parameters = Dict(
+        :id => (description = "ID", constraints = (minimum = 1, maximum = 9)))))
+    override_constraints = MCP.normalize_mcp_config((; parameters = Dict(
+        :id => (; constraints = (maximum = 5, multipleOf = 2)))))
+    constrained = MCP.resolve_mcp_config(with_constraints, override_constraints)
+    @test constrained.parameters[:id].description == "ID"
+    @test MCP.constraint_dict(constrained.parameters[:id].constraints) ==
+          Dict("minimum" => 1, "maximum" => 5, "multipleOf" => 2)
 
     # with no router-level config the route config is used untouched
     @test MCP.resolve_mcp_config(nothing, route) === route
@@ -226,6 +252,20 @@ serve(port=PORT, host=HOST, async=true, show_banner=false, show_errors=false, ac
     # a disabled router is authoritative: a route cannot re-enable it
     @test MCP.resolve_mcp_config(MCP.normalize_mcp_config(false), MCP.normalize_mcp_config(true)) === nothing
     @test MCP.resolve_mcp_config(MCP.normalize_mcp_config(false), MCP.normalize_mcp_config((description = "x",))) === nothing
+end
+
+@testset "constraint dispatch" begin
+    constraints = [MCP.MCPConstraint{:minimum}(1), MCP.MCPConstraint{:minLength}(2)]
+
+    @test MCP.constraint_keyword(constraints[1]) == "minimum"
+    @test MCP.constraint_limit(constraints[1]) == 1
+    @test MCP.constraint_dict(constraints) == Dict("minimum" => 1, "minLength" => 2)
+
+    # A keyword is ignored when its JSON type does not match the value.
+    @test MCP.check_constraints(:value, 1, constraints) === nothing
+    @test MCP.check_constraints(:name, "ab", constraints) === nothing
+
+    @test_throws Oxygen.Core.Errors.ValidationError MCP.check_constraints(:value, 0, constraints)
 end
 
 @testset "route compatibility" begin
@@ -287,6 +327,11 @@ end
     schema = MCP.Serialization.inputschema(rename)
     @test haskey(schema["properties"], "val")
     @test schema["properties"]["val"]["description"] == "the value"
+
+    # constraints from structured route metadata reach the generated schema
+    constrained = MCP.Serialization.inputschema(tools["route_constrained"])
+    @test constrained["properties"]["value"]["minimum"] == 1
+    @test constrained["properties"]["value"]["description"] == "a positive value"
 
     # an anonymous handler falls back to an endpoint-derived name
     @test haskey(tools, "post_users_anon")
@@ -358,6 +403,13 @@ end
     # anonymous do-block handler invoked under its derived name
     r = call_tool("post_users_anon", Dict("value" => 4))
     @test parsebody(r)["result"]["content"][1]["text"] == "12"
+
+    # route-level constraints are enforced at call time
+    r = call_tool("route_constrained", Dict("value" => 2))
+    @test parsebody(r)["result"]["content"][1]["text"] == "2"
+
+    r = call_tool("route_constrained", Dict("value" => 0))
+    @test parsebody(r)["error"]["code"] == -32602
 
     # missing required argument
     r = call_tool("route_get_user", Dict())
