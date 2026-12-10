@@ -407,7 +407,10 @@ tool. Objects merge recursively and arrays are replaced by the overlay:
 ```julia
 mergetoolschema("search_users", Dict(
     "properties" => Dict(
-        "q" => Dict("description" => "Search query", "examples" => ["julia"]),
+        "q" => Dict(
+            "description" => "Search query", 
+            "examples" => ["julia"]
+        ),
     ),
 ))
 ```
