@@ -8,6 +8,7 @@ using Dates
 using ..Util: text, json, formdata, parseparam
 using ..Reflection: struct_builder, extract_struct_info, Param
 using ..Errors: ValidationError
+using ..Validation: validate, validate_instance
 using ..Types
 
 export Extractor, extract, validate, extracttype, isextractor, isreqparam, isbodyparam,
@@ -73,20 +74,14 @@ function isbodyparam(::Param{U}) where {T, U <: Extractor{T}}
     return U <: Union{Json{T}, JsonFragment{T}, Form{T}, Body{T}}
 end
 
-# Generic validation function - if no validate function is defined for a type, return true
-validate(type::T) where {T} = true
-
 """
 This function will try to validate an instance of a type using both global and local validators. 
-If both validators pass, the instance is returned. If either fails, an ArgumentError is thrown.
+If both validators pass, the instance is returned. If either fails, a ValidationError is thrown.
 """
 function try_validate(param::Param{U}, instance::T) :: T where {T, U <: Extractor{T}}
 
     # Case 1: Use global validate function - returns true if one isn't defined for this type
-    if !validate(instance)
-        impl = Base.which(validate, (T,))
-        throw(ValidationError("Validation failed for $(param.name): $T \n|> $instance \n|> $impl"))   
-    end
+    validate_instance(param.name, instance)
 
     # Case 2: Use custom validate function from an Extractor (if defined)
     if param.hasdefault && param.default isa U && !isnothing(param.default.validate)

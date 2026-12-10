@@ -661,6 +661,35 @@ mergeschema(customschema::Dict) = Oxygen.Core.mergeschema(CONTEXT[].docs.schema,
 
 
 """
+    mergetoolschema(toolname::String, customschema::Dict)
+
+Merge a custom JSON Schema fragment into a registered MCP tool's `inputSchema`.
+Objects are merged recursively; arrays are replaced by the overlay. The overlay
+changes the advertised schema only, not argument coercion or validation.
+Registry updates are not synchronized, so call it during setup or serialize
+calls that may run concurrently with other registry updates.
+
+# Arguments
+- `toolname`: The tool's wire name.
+- `customschema`: The JSON Schema fragment to merge.
+
+# Returns
+The updated `MCPTool`.
+
+# Example
+```julia
+mergetoolschema("search_users", Dict(
+    "properties" => Dict(
+        "q" => Dict("description" => "Search query", "examples" => ["julia"]),
+    ),
+))
+```
+"""
+mergetoolschema(toolname::String, customschema::Dict) =
+    Oxygen.Core.MCP.Tools.merge_tool_schema!(CONTEXT[], toolname, customschema)
+
+
+"""
     getschema()
 
 Return the current internal schema for this app

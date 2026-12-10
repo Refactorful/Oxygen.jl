@@ -34,16 +34,23 @@ struct HandlerSignature
     has_stream  :: Bool
 end
 
-mcp_param(p, descriptions, names) =
-    MCPParam(p, get(descriptions, p.name, ""), get(names, p.name, string(p.name)))
+function mcp_param(
+    p,
+    parameters::Dict{Symbol,MCPParamSpec},
+    names::Dict{Symbol,String}) :: MCPParam
+
+    spec = get(parameters, p.name, MCPParamSpec())
+    validate_constraint_types(p.name, p.type, spec.constraints)
+    return MCPParam(p, spec.description, get(names, p.name, string(p.name)), spec.constraints)
+end
 
 # Single reflection walk shared by tools, prompts, and resources. The explicit
-# `descriptions`/`names` maps override the reflected values, and `skip_first`
+# `parameters`/`names` maps override the reflected values, and `skip_first`
 # drops the leading positional handler argument (the HTTP request / stream /
 # websocket injected by the routing layer for route-backed tools).
 function reflect_handler(
     func::Function;
-    descriptions::Dict{Symbol,String}=Dict{Symbol,String}(),
+    parameters::Dict{Symbol,MCPParamSpec}=Dict{Symbol,MCPParamSpec}(),
     names::Dict{Symbol,String}=Dict{Symbol,String}(),
     skip_first::Bool=false) :: HandlerSignature
 
@@ -66,13 +73,13 @@ function reflect_handler(
                 "give the `::$(p.type)` parameter a name"))
         end
         push!(argnames, p.name)
-        push!(mcp_params, mcp_param(p, descriptions, names))
+        push!(mcp_params, mcp_param(p, parameters, names))
     end
     for p in info.kwargs
         if p.name in INJECTED_PARAMS
             continue
         end
-        push!(mcp_params, mcp_param(p, descriptions, names))
+        push!(mcp_params, mcp_param(p, parameters, names))
     end
 
     kwdecl = Tuple(p.name for p in info.kwargs)

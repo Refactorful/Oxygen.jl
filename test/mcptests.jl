@@ -7,6 +7,8 @@ using Base64
 using Oxygen; @oxidize
 using ..Constants
 
+import Oxygen: validate
+
 const MCP = Oxygen.Core.MCP
 
 ### Test types ####
@@ -90,6 +92,39 @@ end
 
 @tool "Takes a vector" Dict(:nums => "numbers") function vector_tool(nums::Vector{Int})
     return sum(nums)
+end
+
+@tool "Takes a constrained integer" Dict(
+    :age => (description = "Age in years", constraints = (minimum = 0, maximum = 150)),
+) function constrained_int_tool(age::Int)
+    return age
+end
+
+@tool "Takes a constrained string" Dict(
+    :name => (description = "Lowercase name",
+              constraints = (minLength = 2, maxLength = 5, pattern = raw"^[a-z]+$")),
+) function constrained_string_tool(name::String)
+    return name
+end
+
+@tool "Takes a constrained default" Dict(
+    :count => (description = "count", constraints = (minimum = 1,)),
+) function constrained_default_tool(count::Int = 0)
+    return count
+end
+
+struct ValidatedArg
+    value::Int
+end
+
+validate(arg::ValidatedArg) = arg.value > 0
+
+@tool "Validates a custom type" Dict(:arg => "a validated argument") function validated_arg_tool(arg::ValidatedArg)
+    return arg.value
+end
+
+@tool "Schema merge target" Dict(:x => "a value") function schema_merge_target(x::Int)
+    return x
 end
 
 @tool "Takes enum collections" Dict(
@@ -476,6 +511,15 @@ end
     @test vec_schema["properties"]["nums"]["type"] == "array"
     @test vec_schema["properties"]["nums"]["items"]["type"] == "integer"
 
+    # structured parameter metadata is emitted alongside the inferred type
+    int_schema = MCP.Serialization.inputschema(CONTEXT[].mcp.tools["constrained_int_tool"])
+    @test int_schema["properties"]["age"]["minimum"] == 0
+    @test int_schema["properties"]["age"]["maximum"] == 150
+    text_schema = MCP.Serialization.inputschema(CONTEXT[].mcp.tools["constrained_string_tool"])
+    @test text_schema["properties"]["name"]["minLength"] == 2
+    @test text_schema["properties"]["name"]["maxLength"] == 5
+    @test text_schema["properties"]["name"]["pattern"] == raw"^[a-z]+$"
+
     # enums nested in arrays and dictionaries
     collections_schema = MCP.Serialization.inputschema(CONTEXT[].mcp.tools["enum_collections_tool"])
     color_items = collections_schema["properties"]["colors"]["items"]
@@ -600,6 +644,24 @@ end
     @test_throws ArgumentError tool("Nested", Dict(:a => (description = "x", name = "y")), subtract)
     # String keys are rejected
     @test_throws ArgumentError tool("String key", Dict("a" => "left"), subtract)
+    # constraints must be known and compatible with the reflected type
+    wrong_type = try
+        tool("Wrong constraint type",
+            Dict(:a => (description = "left", constraints = (minimum = 0,)),
+                 :b => "right"), concatenate)
+        nothing
+    catch error
+        error
+    end
+    # the error names the offending parameter, not just its type
+    @test wrong_type isa ArgumentError
+    @test occursin("parameter `a`", sprint(showerror, wrong_type))
+    @test_throws ArgumentError tool("Unknown constraint",
+        Dict(:a => (description = "left", constraints = (nope = 0,)),
+             :b => "right"), concatenate)
+    @test_throws ArgumentError tool("Invalid pattern",
+        Dict(:a => (description = "left", constraints = (pattern = "[",)),
+             :b => "right"), concatenate)
     # unnamed handler parameters have no wire name and are rejected, even when
     # every parameter carries a description
     @test_throws ArgumentError MCP.Serialization.reflect_handler((a, ::Int) -> a)
@@ -1044,6 +1106,69 @@ end
     # HTTP.Response return value
     r = call_tool("response_tool", Dict())
     @test parsebody(r)["result"]["content"][1]["text"] == "plain response"
+end
+
+@testset "parameter constraint enforcement" begin
+    # a value inside the advertised range reaches the handler
+    r = call_tool("constrained_int_tool", Dict("age" => 42))
+    @test parsebody(r)["result"]["content"][1]["text"] == "42"
+
+    r = call_tool("constrained_int_tool", Dict("age" => -1))
+    body = parsebody(r)
+    @test body["error"]["code"] == MCP.MCP_INVALID_PARAMS
+    @test occursin("minimum", body["error"]["message"])
+
+    r = call_tool("constrained_int_tool", Dict("age" => 151))
+    @test parsebody(r)["error"]["code"] == MCP.MCP_INVALID_PARAMS
+
+    r = call_tool("constrained_string_tool", Dict("name" => "abc"))
+    @test parsebody(r)["result"]["content"][1]["text"] == "abc"
+
+    # length and pattern constraints both fail as invalid params, not tool errors
+    r = call_tool("constrained_string_tool", Dict("name" => "a"))
+    @test parsebody(r)["error"]["code"] == MCP.MCP_INVALID_PARAMS
+
+    r = call_tool("constrained_string_tool", Dict("name" => "ABCDE"))
+    @test parsebody(r)["error"]["code"] == MCP.MCP_INVALID_PARAMS
+
+    # the global validate hook also runs for MCP arguments
+    r = call_tool("validated_arg_tool", Dict("arg" => Dict("value" => 1)))
+    @test parsebody(r)["result"]["content"][1]["text"] == "1"
+
+    r = call_tool("validated_arg_tool", Dict("arg" => Dict("value" => 0)))
+    body = parsebody(r)
+    @test body["error"]["code"] == MCP.MCP_INVALID_PARAMS
+    @test occursin("Validation failed", body["error"]["message"])
+
+    # a declared default is checked against the constraints its schema advertises
+    r = call_tool("constrained_default_tool", Dict())
+    body = parsebody(r)
+    @test body["result"]["isError"] == true
+    @test occursin("minimum", body["result"]["content"][1]["text"])
+
+    r = call_tool("constrained_default_tool", Dict("count" => 3))
+    @test parsebody(r)["result"]["content"][1]["text"] == "3"
+end
+
+@testset "tool schema merge" begin
+    original = MCP.Serialization.inputschema(CONTEXT[].mcp.tools["schema_merge_target"])
+    @test !haskey(original["properties"]["x"], "examples")
+
+    updated = mergetoolschema("schema_merge_target", Dict(
+        "description" => "Merged tool schema",
+        "properties" => Dict("x" => Dict("examples" => [1, 2])),
+    ))
+    @test updated === CONTEXT[].mcp.tools["schema_merge_target"]
+    @test updated.input_schema["description"] == "Merged tool schema"
+    @test updated.input_schema["properties"]["x"]["examples"] == [1, 2]
+    @test updated.input_schema["properties"]["x"]["type"] == "integer"
+
+    # arrays are replaced rather than concatenated
+    mergetoolschema("schema_merge_target", Dict("properties" => Dict("x" => Dict("examples" => [3]))))
+    merged = MCP.Serialization.inputschema(CONTEXT[].mcp.tools["schema_merge_target"])
+    @test merged["properties"]["x"]["examples"] == [3]
+
+    @test_throws ArgumentError mergetoolschema("does_not_exist", Dict("description" => "x"))
 end
 
 @testset "tools/call errors" begin
