@@ -4,7 +4,34 @@ using Base: @kwdef
 using ..CoreTypes: Nullable
 using ...Reflection: Param
 
-export MCPConfig, MCPMetadata, MCPParam, MCPTool, MCPPrompt, MCPResource, MCPCallable
+export MCPConfig, MCPMetadata, MCPConstraint, MCPParam, MCPParamSpec, MCPTool,
+    MCPPrompt, MCPResource, MCPCallable
+
+"""
+    MCPConstraint{K,T}
+
+One enforced JSON Schema constraint. `K` is the keyword as a `Symbol` (`:minimum`,
+`:minLength`, ...), and `limit` is the keyword's value.
+"""
+struct MCPConstraint{K,T}
+    limit :: T
+end
+
+MCPConstraint{K}(limit::T) where {K,T} = MCPConstraint{K,T}(limit)
+
+"""
+    MCPParamSpec
+
+Parsed parameter metadata: a human readable `description` and the constraints
+enforced for the parameter at call time.
+"""
+struct MCPParamSpec
+    description :: String
+    constraints :: Vector{MCPConstraint}
+end
+
+MCPParamSpec(description::AbstractString="") =
+    MCPParamSpec(String(description), MCPConstraint[])
 
 """
     MCPConfig
@@ -21,18 +48,18 @@ and combined:
   prefix that is prepended to the route's own description.
 - `group`: the inherited prefix from the enclosing router (populated while
   resolving, not parsed directly from user metadata).
-- `parameters`: parameter name => human readable description.
+- `parameters`: parameter name => metadata (description and constraints).
 - `names`: parameter name => MCP wire name. Lets a Julia parameter be exposed
   under a different JSON key.
 - `toolname`: optional override for the tool's wire name (route level only).
 """
 @kwdef struct MCPConfig
-    enabled     :: Bool                = true
-    description :: String              = ""
-    group       :: String              = ""
-    parameters  :: Dict{Symbol,String} = Dict{Symbol,String}()
-    names       :: Dict{Symbol,String} = Dict{Symbol,String}()
-    toolname    :: Nullable{String}    = nothing
+    enabled     :: Bool                          = true
+    description :: String                        = ""
+    group       :: String                        = ""
+    parameters  :: Dict{Symbol,MCPParamSpec}     = Dict{Symbol,MCPParamSpec}()
+    names       :: Dict{Symbol,String}           = Dict{Symbol,String}()
+    toolname    :: Nullable{String}              = nothing
 end
 
 """
@@ -45,17 +72,23 @@ typed instead of implicitly `Any`; wrap it in `Nullable` for the optional
 const MCPMetadata = Union{Bool, AbstractString, NamedTuple, AbstractDict}
 
 """
-A single tool parameter paired with its explicit (human readable) description
-and the MCP wire name used on the JSON schema / invocation boundary.
+A single tool parameter paired with its explicit (human readable) description,
+the MCP wire name used on the JSON schema / invocation boundary, and the
+compiled constraints enforced at call time.
 """
 struct MCPParam
     param       :: Param
     description :: String
     wirename    :: String
+    constraints :: Vector{MCPConstraint}
 end
 
 # Keeps the common case (wire name mirrors the Julia parameter name) terse.
-MCPParam(param::Param, description::AbstractString) = MCPParam(param, String(description), string(param.name))
+MCPParam(param::Param, description::AbstractString) =
+    MCPParam(param, String(description), string(param.name), MCPConstraint[])
+
+MCPParam(param::Param, description::AbstractString, wirename::AbstractString) =
+    MCPParam(param, String(description), String(wirename), MCPConstraint[])
 
 """
     MCPCallable

@@ -14,6 +14,7 @@ import Base.Threads: lock, nthreads
 import ..WAS_LOADED_AFTER_REVISE
 
 include("errors.jl");       @reexport using .Errors
+include("validation.jl")    # shared validation hook; depends only on Errors
 include("reflection.jl");   @reexport using .Reflection   # leaf: Param + parsing
 include("request_body.jl")  # leaf: request-body readers
 include("types.jl");        @reexport using .Types 

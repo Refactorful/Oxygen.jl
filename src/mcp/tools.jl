@@ -6,7 +6,8 @@ module Tools
 using HTTP
 
 using ...AppContext: ServerContext
-using ...Types: MCPConfig, MCPParam, MCPTool, parse_mcp_parameters
+using ...Types: MCPConfig, MCPParamSpec, MCPTool, parse_mcp_parameter_specs,
+    validate_constraint_types
 using ...Streaming: STREAM_BUFFER_SIZE, start_stream!
 
 using ..Envelopes: META_KEY
@@ -16,13 +17,13 @@ using ..Notifications: notify_change
 using ..Serialization: HandlerSignature, reflect_handler, function_docstring,
     resolve_registered_node, resolve_registered, invoke_registered,
     inputschema, list_result, result_response, request_error_body,
-    tool_success_result
+    tool_success_result, merge_schema
 using ..Specs: LATEST_LEGACY_SPEC
 using ..Streams: MCPStream, StreamedCall, adopt_stream
 
 import ..Dispatch: handle_method
 
-export register_tool!, register_route_tool!, validate_mcp_param_keys
+export register_tool!, register_route_tool!, validate_mcp_param_keys, merge_tool_schema!
 
 # ----------------------------------------------------------------------------
 # Registration (the only write path to the registry)
@@ -32,33 +33,34 @@ export register_tool!, register_route_tool!, validate_mcp_param_keys
 # with prompts and resources and live in `MCP.Serialization`.
 
 """
-    validate_mcp_param_keys(func, descriptions, names; skip_first=false, require_complete=false)
+    validate_mcp_param_keys(func, parameters, names; skip_first=false, require_complete=false)
 
-Guard against mistyped parameter metadata: every key in `descriptions`/`names`
-must name a real handler parameter, and when `require_complete` is set every
-handler parameter must carry a description. Throws `ArgumentError` otherwise.
+Guard against mistyped parameter metadata: every key in `parameters`/`names`
+must name a real handler parameter, every constraint must apply to the
+reflected parameter type, and when `require_complete` is set every handler
+parameter must carry a description. Throws `ArgumentError` otherwise.
 """
 function validate_mcp_param_keys(
     func::Function,
-    descriptions::Dict{Symbol,String},
+    parameters::Dict{Symbol,MCPParamSpec},
     names::Dict{Symbol,String};
     skip_first::Bool=false,
     require_complete::Bool=false)
 
     return validate_mcp_param_keys(reflect_handler(func; skip_first=skip_first),
-                                   descriptions, names; require_complete=require_complete)
+                                   parameters, names; require_complete=require_complete)
 end
 
 function validate_mcp_param_keys(
     signature::HandlerSignature,
-    descriptions::Dict{Symbol,String},
+    parameters::Dict{Symbol,MCPParamSpec},
     names::Dict{Symbol,String};
     require_complete::Bool=false)
 
     allowed = Set(p.param.name for p in signature.params)
 
     # Metadata keys that don't name a real handler parameter (mistyped or extra)
-    unknown = sort!(collect(setdiff(union(keys(descriptions), keys(names)), allowed)))
+    unknown = sort!(collect(setdiff(union(keys(parameters), keys(names)), allowed)))
 
     if !isempty(unknown)
         throw(ArgumentError(
@@ -66,8 +68,16 @@ function validate_mcp_param_keys(
             "Expected one of: $(join(string.(sort!(collect(allowed))), ", "))"))
     end
 
+    for p in signature.params
+        spec = get(parameters, p.param.name, nothing)
+        if !isnothing(spec)
+            validate_constraint_types(p.param.name, p.param.type, spec.constraints)
+        end
+    end
+
     if require_complete
-        missing = sort!(collect(setdiff(allowed, keys(descriptions))))
+        missing = sort!([p.param.name for p in signature.params
+                         if isempty(get(parameters, p.param.name, MCPParamSpec()).description)])
         if !isempty(missing)
             throw(ArgumentError(
                 "Missing description for MCP parameter(s): $(join(string.(missing), ", "))"))
@@ -88,8 +98,9 @@ resulting `MCPTool` in `ctx.mcp.tools` keyed by its wire name.
 
 `params` accepts the same forms as route-level MCP metadata: a `Dict` or
 `NamedTuple` (Symbol keys only), a single `Pair` for the common one-parameter
-case, or a vector of `Pair`s. Each value is the parameter's description. Every
-handler parameter must be described and every key must name a real parameter,
+case, or a vector of `Pair`s. Each value is either the parameter's description
+or structured metadata with `description` and `constraints`. Every handler
+parameter must be described and every key must name a real parameter,
 otherwise an `ArgumentError` is thrown. Wire names default to the Julia
 parameter name.
 
@@ -97,9 +108,9 @@ When `desc` is empty the handler's own docstring is used as the tool
 description, so the two-argument `@tool`/`tool` forms need not repeat it.
 """
 function register_tool!(ctx::ServerContext, desc, params, func::Function; name=nothing)
-    descriptions = parse_mcp_parameters(params)
-    signature = reflect_handler(func; descriptions=descriptions)
-    validate_mcp_param_keys(signature, descriptions, Dict{Symbol,String}(); require_complete=true)
+    parameters = parse_mcp_parameter_specs(params)
+    signature = reflect_handler(func; parameters=parameters)
+    validate_mcp_param_keys(signature, parameters, Dict{Symbol,String}(); require_complete=true)
 
     wirename = isnothing(name) ? string(signature.info.name) : string(name)
     own = string(desc)
@@ -125,7 +136,7 @@ function register_route_tool!(
     httpmethod::String="",
     route::String="")
 
-    signature = reflect_handler(func; descriptions=config.parameters, names=config.names, skip_first=true)
+    signature = reflect_handler(func; parameters=config.parameters, names=config.names, skip_first=true)
     inject_request = !isempty(signature.info.args)
 
     own = !isempty(config.description) ? config.description : function_docstring(func)
@@ -205,6 +216,35 @@ function store_tool!(
     ctx.mcp.tools[wirename] = tool
     notify_change(ctx, :tools_changed)
     return tool
+end
+
+"""
+    merge_tool_schema!(ctx::ServerContext, wirename, customschema) :: MCPTool
+
+Merge `customschema` into a registered tool's cached `inputSchema`. Objects
+merge recursively and arrays are replaced by the overlay. Replaces the registry
+entry (the tool struct is immutable) and emits a `tools/list_changed`
+notification. The registry is not synchronized, so call this during setup or
+serialize calls that may run concurrently with other registry updates.
+"""
+function merge_tool_schema!(
+    ctx::ServerContext,
+    wirename::AbstractString,
+    customschema::AbstractDict) :: MCPTool
+
+    name = String(wirename)
+    tool = get(ctx.mcp.tools, name, nothing)
+    if isnothing(tool)
+        throw(ArgumentError("Unknown MCP tool: $name"))
+    end
+
+    schema = merge_schema(inputschema(tool), customschema)
+    updated = MCPTool(tool.name, tool.description, tool.handler, tool.params,
+                      tool.argnames, tool.has_context, tool.has_request,
+                      tool.has_stream, tool.inject_request, schema)
+    ctx.mcp.tools[name] = updated
+    notify_change(ctx, :tools_changed)
+    return updated
 end
 
 # The client's per-request progress token (a string or integer per the spec).

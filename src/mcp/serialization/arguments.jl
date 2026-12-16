@@ -79,7 +79,10 @@ end
 # internal error instead of `-32602`.
 function coerce_argument(p::MCPParam, value)
     try
-        return parse_tool_argument(p.param.type, value)
+        instance = parse_tool_argument(p.param.type, value)
+        validate_instance(p.param.name, instance)
+        check_constraints(p.param.name, instance, p.constraints)
+        return instance
     catch error
         if error isa MCPRequestError
             rethrow()
@@ -97,6 +100,10 @@ function resolved_value(p::MCPParam, arguments)
         return coerce_argument(p, value)
     end
     if p.param.hasdefault
+        # The generated schema advertises the default next to the parameter's
+        # constraints, so a default that violates them would contradict the
+        # schema the server publishes.
+        check_constraints(p.param.name, p.param.default, p.constraints)
         return p.param.default
     end
     throw(MCPRequestError(MCP_INVALID_PARAMS, "Missing required argument: $(p.wirename)"))

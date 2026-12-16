@@ -11,6 +11,28 @@
 string_keyed(entries) :: Dict{String,Any} =
     Dict{String,Any}(String(key) => value for (key, value) in pairs(entries))
 
+"""
+    merge_schema(base::AbstractDict, overlay::AbstractDict) :: Dict{String,Any}
+
+Recursively merge a JSON Schema overlay into `base`. Objects merge by key; every
+other value, including arrays, is replaced by the overlay. Arrays are not
+concatenated because JSON Schema keyword arrays (`allOf`, `required`, ...) have
+different meanings.
+"""
+function merge_schema(base::AbstractDict, overlay::AbstractDict) :: Dict{String,Any}
+    merged = string_keyed(base)
+    for (key, value) in pairs(overlay)
+        name = String(key)
+        current = get(merged, name, nothing)
+        if value isa AbstractDict && current isa AbstractDict
+            merged[name] = merge_schema(current, value)
+        else
+            merged[name] = value
+        end
+    end
+    return merged
+end
+
 # ----------------------------------------------------------------------------
 # Schema generation
 # ----------------------------------------------------------------------------
@@ -133,6 +155,7 @@ function paramschema(p::MCPParam)
         default = p.param.default
         schema["default"] = default isa Enum ? string(default) : default
     end
+    merge!(schema, constraint_dict(p.constraints))
     return schema, defs
 end
 
